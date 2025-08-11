@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>QWERTY Piano — Improved Tones</title>
+  <style>
+    body { background: white; font-family: sans-serif; margin: 0; display: flex; justify-content: center; align-items: center; height: 100vh; }
+    .keyboard { display: flex; flex-wrap: wrap; gap: 8px; max-width: 900px; }
+    .key { width: 50px; height: 150px; background: #f7f7f7; border: 1px solid #ccc; display: flex; justify-content: center; align-items: center; border-radius: 5px; cursor: pointer; user-select: none; }
+    .key.active { background: #fdd835; }
+  </style>
+</head>
+<body>
+  <div class="keyboard" id="keyboard"></div>
+
+<script>
+const LETTERS = Array.from({length:26}, (_,i) => String.fromCharCode(65 + i));
+const START_MIDI = 48; // Lower octave start for richer tones
+
+function midiToFreq(m){ return 440 * Math.pow(2, (m - 69)/12); }
+const mapping = {};
+for(let i=0;i<26;i++) mapping[LETTERS[i]] = START_MIDI + i;
+
+const AudioCtx = window.AudioContext || window.webkitAudioContext;
+const ctx = new AudioCtx();
+let masterGain = ctx.createGain();
+masterGain.gain.value = 0.25; // Louder overall volume
+masterGain.connect(ctx.destination);
+
+let currentWave = 'triangle'; // Warmer, richer tone
+const activeNotes = new Map();
+const env = {attack:0.02, decay:0.15, sustain:0.3, release:0.3};
+
+function playNote(midi){
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc.type = currentWave;
+  osc.frequency.value = midiToFreq(midi);
+
+  g.gain.setValueAtTime(0.0001, now);
+  g.gain.linearRampToValueAtTime(1.0, now + env.attack);
+  g.gain.linearRampToValueAtTime(env.sustain, now + env.attack + env.decay);
+
+  const harmonics = ctx.createOscillator();
+  harmonics.type = 'sine';
+  harmonics.frequency.value = midiToFreq(midi) * 2;
+  harmonics.connect(g);
+
+  osc.connect(g);
+  g.connect(masterGain);
+  osc.start(now);
+  harmonics.start(now);
+
+  activeNotes.set(midi, {osc, harmonics, g});
+}
+
+function releaseNote(midi){
+  const note = activeNotes.get(midi);
+  if(!note) return;
+  const now = ctx.currentTime;
+  note.g.gain.cancelScheduledValues(now);
+  note.g.gain.setValueAtTime(note.g.gain.value, now);
+  note.g.gain.linearRampToValueAtTime(0.0001, now + env.release);
+  note.osc.stop(now + env.release);
+  note.harmonics.stop(now + env.release);
+  activeNotes.delete(midi);
+}
+
+const keyboard = document.getElementById('keyboard');
+LETTERS.forEach(L => {
+  const midi = mapping[L];
+  const key = document.createElement('div');
+  key.className = 'key';
+  key.textContent = L;
+  key.dataset.letter = L;
+  key.dataset.midi = midi;
+  key.addEventListener('mousedown', () => { if(ctx.state === 'suspended') ctx.resume(); playNote(midi); key.classList.add('active'); });
+  key.addEventListener('mouseup', () => { releaseNote(midi); key.classList.remove('active'); });
+  key.addEventListener('mouseleave', () => { releaseNote(midi); key.classList.remove('active'); });
+  keyboard.appendChild(key);
+});
+
+window.addEventListener('keydown', e => {
+  const L = e.key.toUpperCase();
+  if(!mapping[L]) return;
+  if(ctx.state === 'suspended') ctx.resume();
+  if(!activeNotes.has(mapping[L])){
+    playNote(mapping[L]);
+    document.querySelector(`.key[data-letter="${L}"]`)?.classList.add('active');
+  }
+});
+
+window.addEventListener('keyup', e => {
+  const L = e.key.toUpperCase();
+  if(!mapping[L]) return;
+  releaseNote(mapping[L]);
+  document.querySelector(`.key[data-letter="${L}"]`)?.classList.remove('active');
+});
+</script>
+</body>
+</html>
+
+
